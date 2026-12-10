@@ -36,9 +36,12 @@ struct TMDbLookupServiceMappingTests {
             keywords: ["heist", "los angeles"],
             watchProviders: ["US": ShowWatchProvider(flatRate: Fixtures.providers(["Hulu"])), "GB": gbProviders]
         )
-        let stub = TMDbMetadataSourceStub(movieIDsByTitle: ["Heat": 949], movieDetailsByID: [949: details])
+        let stub = TMDbMetadataSourceStub(movieIDsByTitle: ["Heat Wave": 949], movieDetailsByID: [949: details])
 
-        let enriched = await Fixtures.enrich(Fixtures.epgData(programmes: [Fixtures.programme("Heat")]), stub: stub)
+        let enriched = await Fixtures.enrich(
+            Fixtures.epgData(programmes: [Fixtures.programme("Heat Wave")]),
+            stub: stub
+        )
 
         #expect(Fixtures.programmes(in: enriched).map(TMDbFields.init) == [
             TMDbFields(
@@ -105,9 +108,12 @@ struct TMDbLookupServiceMappingTests {
             keywords: [],
             watchProviders: ["GB": ShowWatchProvider(free: [], flatRate: [], ads: [])]
         )
-        let stub = TMDbMetadataSourceStub(movieIDsByTitle: ["Obscure": 5], movieDetailsByID: [5: details])
+        let stub = TMDbMetadataSourceStub(movieIDsByTitle: ["Obscure Film": 5], movieDetailsByID: [5: details])
 
-        let enriched = await Fixtures.enrich(Fixtures.epgData(programmes: [Fixtures.programme("Obscure")]), stub: stub)
+        let enriched = await Fixtures.enrich(
+            Fixtures.epgData(programmes: [Fixtures.programme("Obscure Film")]),
+            stub: stub
+        )
 
         let programme = try #require(Fixtures.programmes(in: enriched).first)
         #expect(TMDbFields(programme) == TMDbFields(tmdbMovieID: 5))

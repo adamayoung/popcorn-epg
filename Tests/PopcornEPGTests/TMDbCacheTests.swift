@@ -90,6 +90,27 @@ struct TMDbCacheTests {
         #expect(await cache.count == 1)
     }
 
+    @Test
+    func entryMatchedUnderOlderRulesIsNotReturnedAndIsDroppedOnSave() async throws {
+        let fileURL = Self.temporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let now = Self.cachedAt.addingTimeInterval(Self.day)
+        let cache = TMDbCache(fileURL: fileURL, now: { now })
+        await cache.set("Breakfast", entry: TMDbFixtures.cacheEntry(
+            movieID: 2108, cachedAt: Self.cachedAt, matcherVersion: nil
+        ))
+        await cache.set("Heat", entry: TMDbFixtures.cacheEntry(
+            movieID: 949, cachedAt: Self.cachedAt, matcherVersion: TitleMatcher.version - 1
+        ))
+
+        #expect(await cache.lookup("Breakfast") == nil)
+        #expect(await cache.lookup("Heat") == nil)
+
+        try await cache.save()
+
+        #expect(await cache.count == .zero)
+    }
+
     // MARK: - Persistence
 
     @Test

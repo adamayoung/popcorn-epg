@@ -4,7 +4,7 @@ A Swift CLI tool that fetches Sky TV EPG (Electronic Program Guide) data, enrich
 programmes with [TMDb](https://www.themoviedb.org) metadata, and publishes it as
 structured JSON for client apps to consume.
 
-The data is regenerated and redeployed **every 12 hours** by GitHub Actions.
+The data is regenerated and redeployed **about every 4 hours** by GitHub Actions.
 
 ## Getting the EPG data
 
@@ -174,6 +174,15 @@ resolution). This file is static and only changes when the region table is updat
   title could not be matched on TMDb).
 - The TMDb enrichment fields (`genres`, `certification`, `voteAverage`, `voteCount`,
   `keywords`, `watchProviders`) are present only when the title resolved on TMDb.
+  `voteAverage` is left out when fewer than 10 people have voted.
+- Matching is deliberately strict: a programme with a season or episode number is only
+  matched to a TV series, a film needs the year in its description (or, without one, an
+  exact, well-known title that fits the slot), and every match needs the same title. A
+  generic title such as "Breakfast" gets no film rather than the wrong one.
+- `seasonNumber` / `episodeNumber` are left out when Sky sends 0, and both are left out
+  when Sky puts a year in the season (sport and news, e.g. season 2026 episode 568).
+- Titles Sky cuts short and continues in the description ("Forensics: Catching The..." /
+  "...Killer: ...") are joined back together.
 - `certification` is the **GB/BBFC** rating; `watchProviders` are **GB** streaming
   services (via JustWatch/TMDb).
 

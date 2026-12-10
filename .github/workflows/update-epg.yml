@@ -1,8 +1,13 @@
 name: Update EPG
 
+# GitHub runs scheduled workflows late and drops slots under load: '0 */12 * * *'
+# fired 5-10 hours late and about once a day in December 2026. So the schedule
+# fires hourly at an odd minute and the `check` job skips the run unless the
+# published guide is at least MIN_AGE_HOURS old. A dropped slot then costs an
+# hour, not half a day. workflow_dispatch always runs.
 on:
   schedule:
-    - cron: '0 */12 * * *'
+    - cron: '23 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +20,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.age.outputs.due }}
+    env:
+      MANIFEST_URL: https://epg.adam-young.co.uk/manifest.json
+      MIN_AGE_HOURS: 4
+    steps:
+      # Reads generatedAt from the live manifest, which only the deploy writes.
+      # Fails open: if the manifest can't be read or parsed, the update runs.
+      - name: Check age of published guide
+        id: age
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
+            echo "Manual run; not checking age."
+            echo "due=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          generated=$(curl -fsS --max-time 20 "$MANIFEST_URL" | jq -r '.generatedAt // empty' || true)
+          generated_epoch=$(date -d "$generated" +%s 2>/dev/null || true)
+          if [ -z "$generated" ] || [ -z "$generated_epoch" ]; then
+            echo "Couldn't read generatedAt; running the update."
+            echo "due=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          age_hours=$(( ($(date +%s) - generated_epoch) / 3600 ))
+          echo "Published guide generated at $generated (${age_hours}h ago)."
+          if [ "$age_hours" -ge "$MIN_AGE_HOURS" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          fi
+
   update:
+    needs: check
+    if: needs.check.outputs.due == 'true'
     runs-on: ubuntu-latest
     env:
       SWIFT_IMAGE: swift:6.2.0-jammy

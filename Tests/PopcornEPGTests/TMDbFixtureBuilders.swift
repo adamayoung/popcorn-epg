@@ -16,15 +16,17 @@ enum TMDbFixtures {
 
     static func programme(
         _ title: String,
+        description: String? = nil,
         seasonNumber: Int? = nil,
         episodeNumber: Int? = nil,
-        startTime: Int = 1_790_000_000
+        startTime: Int = 1_790_000_000,
+        duration: Int = 3600
     ) -> Programme {
         Programme(
             title: title,
-            description: "About \(title)",
+            description: description ?? "About \(title)",
             startTime: startTime,
-            duration: 3600,
+            duration: duration,
             seasonNumber: seasonNumber,
             episodeNumber: episodeNumber,
             isPremiere: false,
@@ -70,41 +72,44 @@ enum TMDbFixtures {
 
     // MARK: - TMDb search
 
-    static func movieList(ids: [Int]) -> MoviePageableList {
-        MoviePageableList(
-            results: ids.map { id in
-                MovieListItem(
-                    id: id,
-                    title: "Movie \(id)",
-                    originalTitle: "Movie \(id)",
-                    originalLanguage: "en",
-                    overview: "",
-                    genreIDs: []
-                )
-            }
+    static func movie(id: Int, title: String, year: Int? = nil, voteCount: Int? = nil) -> MovieListItem {
+        MovieListItem(
+            id: id,
+            title: title,
+            originalTitle: title,
+            originalLanguage: "en",
+            overview: "",
+            genreIDs: [],
+            releaseDate: year.map(januaryFirst),
+            voteCount: voteCount
         )
     }
 
-    static func tvSeriesList(ids: [Int]) -> TVSeriesPageableList {
-        TVSeriesPageableList(
-            results: ids.map { id in
-                TVSeriesListItem(
-                    id: id,
-                    name: "Series \(id)",
-                    originalName: "Series \(id)",
-                    originalLanguage: "en",
-                    overview: "",
-                    genreIDs: [],
-                    originCountries: []
-                )
-            }
+    static func tvSeries(id: Int, name: String, voteCount: Int? = nil) -> TVSeriesListItem {
+        TVSeriesListItem(
+            id: id,
+            name: name,
+            originalName: name,
+            originalLanguage: "en",
+            overview: "",
+            genreIDs: [],
+            originCountries: [],
+            voteCount: voteCount
         )
+    }
+
+    /// Midnight UTC on 1 January, as TMDb's date-only release dates decode.
+    static func januaryFirst(_ year: Int) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? calendar.timeZone
+        return calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date(timeIntervalSince1970: 0)
     }
 
     // MARK: - TMDb details
 
     static func movieDetails(
         id: Int,
+        runtime: Int? = nil,
         genres: [String]? = nil,
         voteAverage: Double? = nil,
         voteCount: Int? = nil,
@@ -116,6 +121,7 @@ enum TMDbFixtures {
             movie: Movie(
                 id: id,
                 title: "Movie \(id)",
+                runtime: runtime,
                 genres: genres.map(genreList),
                 voteAverage: voteAverage,
                 voteCount: voteCount
@@ -184,6 +190,7 @@ enum TMDbFixtures {
         movieID: Int? = nil,
         tvSeriesID: Int? = nil,
         cachedAt: Date,
+        matcherVersion: Int? = TitleMatcher.version,
         genres: [String]? = nil,
         certification: String? = nil,
         voteAverage: Double? = nil,
@@ -195,6 +202,7 @@ enum TMDbFixtures {
             tmdbMovieID: movieID,
             tmdbTVSeriesID: tvSeriesID,
             cachedAt: cachedAt,
+            matcherVersion: matcherVersion,
             genres: genres,
             certification: certification,
             voteAverage: voteAverage,

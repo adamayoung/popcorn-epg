@@ -207,13 +207,18 @@ extension EPGService {
                 ?? event.seasonuuid
                 ?? event.seriesuuid
 
+            let (title, description) = stitchTruncatedTitle(event.t, description: cleanDescription(event.sy))
+            let (seasonNumber, episodeNumber) = sanitisedNumbers(
+                season: event.seasonnumber, episode: event.episodenumber
+            )
+
             return Programme(
-                title: event.t,
-                description: cleanDescription(event.sy),
+                title: title,
+                description: description,
                 startTime: event.st,
                 duration: event.d,
-                seasonNumber: event.seasonnumber,
-                episodeNumber: event.episodenumber,
+                seasonNumber: seasonNumber,
+                episodeNumber: episodeNumber,
                 isPremiere: event.new ?? false,
                 imageURL: imageUUID.map {
                     "https://images.metadata.sky.com/pd-image/\($0)/cover"
@@ -271,6 +276,75 @@ extension EPGService {
         ).trimmingCharacters(in: .whitespaces)
 
         return cleaned.isEmpty ? nil : cleaned
+    }
+
+}
+
+// MARK: - Title and Episode Cleanup
+
+extension EPGService {
+
+    /// Longest title continuation accepted from a description; anything longer is prose, not a title.
+    static let maxTitleContinuationLength = 80
+
+    /// Sky cuts long titles and carries the rest at the start of the description:
+    /// "Forensics: Catching The..." / "...Killer: A Grave With Two Bodies: When 16-year-old...". The
+    /// continuation runs to the first ": ", ". " or " (" (a year such as "(2011)" stays in the description).
+    /// Titles cut without a continuation ("Kimbie Home: Essential Offers &...") are left alone.
+    static func stitchTruncatedTitle(_ title: String, description: String?) -> (String, String?) {
+        guard let description,
+              let continuation = dropLeadingEllipsis(description)
+        else {
+            return (title, description)
+        }
+
+        let separators = [": ", ". ", " ("]
+        let firstSeparator = separators
+            .compactMap { continuation.range(of: $0) }
+            .min { $0.lowerBound < $1.lowerBound }
+
+        let titleEnd = firstSeparator?.lowerBound ?? continuation.endIndex
+        let rest: Substring
+        if let firstSeparator {
+            // Keep the "(" of a bracketed year; drop ": " and ". ".
+            let restStart = continuation[firstSeparator].hasSuffix("(")
+                ? continuation.index(before: firstSeparator.upperBound)
+                : firstSeparator.upperBound
+            rest = continuation[restStart...]
+        } else {
+            rest = ""
+        }
+
+        let tail = continuation[..<titleEnd].trimmingCharacters(in: .whitespaces)
+        guard !tail.isEmpty, tail.count <= maxTitleContinuationLength else {
+            return (title, description)
+        }
+
+        var head = title.trimmingCharacters(in: .whitespaces)
+        for ellipsis in ["...", "…"] where head.hasSuffix(ellipsis) {
+            head = String(head.dropLast(ellipsis.count)).trimmingCharacters(in: .whitespaces)
+        }
+
+        let remaining = rest.trimmingCharacters(in: .whitespaces)
+        return ("\(head) \(tail)", remaining.isEmpty ? nil : remaining)
+    }
+
+    private static func dropLeadingEllipsis(_ text: String) -> Substring? {
+        for ellipsis in ["...", "…"] where text.hasPrefix(ellipsis) {
+            return text.dropFirst(ellipsis.count)
+        }
+        return nil
+    }
+
+    /// Sky uses 0 for "no number", and on sport and news puts the year in the season and a running count
+    /// in the episode ("Rivals: Fury v Joshua", season 2026, episode 568). Neither is a real season or
+    /// episode, so both are dropped.
+    static func sanitisedNumbers(season: Int?, episode: Int?) -> (season: Int?, episode: Int?) {
+        if let season, (1900 ... 2100).contains(season) {
+            return (nil, nil)
+        }
+
+        return (season == 0 ? nil : season, episode == 0 ? nil : episode)
     }
 
 }

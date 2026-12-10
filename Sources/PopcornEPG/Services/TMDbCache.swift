@@ -12,6 +12,8 @@ struct TMDbCacheEntry: Codable {
     let tmdbMovieID: Int?
     let tmdbTVSeriesID: Int?
     let cachedAt: Date
+    /// `TitleMatcher.version` when the entry was looked up; entries from older matching rules are stale.
+    let matcherVersion: Int?
 
     // Enriched detail fields. Optional so they're simply omitted when a title
     // doesn't resolve or a particular field is unavailable.
@@ -59,7 +61,7 @@ actor TMDbCache {
     }
 
     func lookup(_ title: String) -> TMDbCacheEntry? {
-        guard let entry = entries[title], !isExpired(entry) else {
+        guard let entry = entries[title], !isStale(entry) else {
             return nil
         }
 
@@ -75,8 +77,8 @@ actor TMDbCache {
             return
         }
 
-        // Expired entries are never returned by `lookup`, so keeping them only grows the file.
-        entries = entries.filter { !isExpired($0.value) }
+        // Stale entries are never returned by `lookup`, so keeping them only grows the file.
+        entries = entries.filter { !isStale($0.value) }
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -84,6 +86,11 @@ actor TMDbCache {
 
         let data = try encoder.encode(entries)
         try data.write(to: fileURL)
+    }
+
+    /// Expired, or matched under older `TitleMatcher` rules.
+    private func isStale(_ entry: TMDbCacheEntry) -> Bool {
+        entry.matcherVersion != TitleMatcher.version || isExpired(entry)
     }
 
     private func isExpired(_ entry: TMDbCacheEntry) -> Bool {
