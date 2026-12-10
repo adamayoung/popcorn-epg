@@ -4,7 +4,7 @@ A Swift CLI tool that fetches Sky TV EPG (Electronic Program Guide) data, enrich
 programmes with [TMDb](https://www.themoviedb.org) metadata, and publishes it as
 structured JSON for client apps to consume.
 
-The data is regenerated and redeployed **about every 4 hours** by GitHub Actions.
+The data is regenerated and redeployed **about every 12 hours** by GitHub Actions.
 
 ## Getting the EPG data
 

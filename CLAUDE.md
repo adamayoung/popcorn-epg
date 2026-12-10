@@ -183,10 +183,11 @@ Observed on 2026-10-05; none of this is documented by Sky.
 
 ## CI/CD
 
-GitHub Actions (`.github/workflows/update-epg.yml`) aims to publish every 4 hours. GitHub runs scheduled
-workflows hours late and drops slots (a 12-hourly cron ran about once a day in December 2026), so the cron
-fires hourly at minute 23 and a `check` job skips the run unless the live `manifest.json` `generatedAt` is at
-least 4 hours old (fail open; `workflow_dispatch` always runs).
+GitHub Actions (`.github/workflows/update-epg.yml`) publishes about every 12 hours (the guide holds 7 days, so
+more often gains nothing). GitHub runs scheduled workflows hours late and drops slots (a 12-hourly cron ran
+about once a day in December 2026), so the cron is an hourly check at minute 37 and a `check` job skips the run
+unless the live `manifest.json` `generatedAt` is at least 11 hours old (fail open; `workflow_dispatch` always
+runs).
 
 1. `update` job — runs on the plain runner. The fetcher binary is cached (`actions/cache`) keyed on the
    sources, package manifests and the workflow file; on a miss it is built inside `swift:6.2.0-jammy`
