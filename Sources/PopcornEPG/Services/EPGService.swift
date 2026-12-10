@@ -340,7 +340,7 @@ extension EPGService {
     /// in the episode ("Rivals: Fury v Joshua", season 2026, episode 568). Neither is a real season or
     /// episode, so both are dropped.
     static func sanitisedNumbers(season: Int?, episode: Int?) -> (season: Int?, episode: Int?) {
-        if let season, (1900...2100).contains(season) {
+        if let season, (1900 ... 2100).contains(season) {
             return (nil, nil)
         }
 
