@@ -92,8 +92,10 @@ struct TMDbCacheTests {
 
     @Test
     func entryMatchedUnderOlderRulesIsNotReturnedAndIsDroppedOnSave() async throws {
+        let fileURL = Self.temporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
         let now = Self.cachedAt.addingTimeInterval(Self.day)
-        let cache = TMDbCache(fileURL: nil, now: { now })
+        let cache = TMDbCache(fileURL: fileURL, now: { now })
         await cache.set("Breakfast", entry: TMDbFixtures.cacheEntry(
             movieID: 2108, cachedAt: Self.cachedAt, matcherVersion: nil
         ))
