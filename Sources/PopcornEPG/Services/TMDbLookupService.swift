@@ -45,27 +45,44 @@ struct TMDbLookupService {
 
 extension TMDbLookupService {
 
-    func collectUniqueTitles(from epgData: EPGData) -> [String: Bool] {
-        var uniqueTitles: [String: Bool] = [:]
+    /// One query per cache key (title plus release year). A title is episodic if any of its airings has a
+    /// season or episode number, so one airing without them can't turn a series into a film.
+    func collectUniqueTitles(from epgData: EPGData) -> [String: TitleQuery] {
+        var queries: [String: TitleQuery] = [:]
         for channel in epgData.channels {
             for schedule in channel.schedules {
-                for programme in schedule.programmes where uniqueTitles[programme.title] == nil {
-                    let isTVSeries = programme.seasonNumber != nil || programme.episodeNumber != nil
-                    uniqueTitles[programme.title] = isTVSeries
+                for programme in schedule.programmes {
+                    let query = Self.query(for: programme)
+                    if var existing = queries[query.cacheKey] {
+                        existing.isEpisodic = existing.isEpisodic || query.isEpisodic
+                        existing.longestAiring = max(existing.longestAiring, query.longestAiring)
+                        queries[query.cacheKey] = existing
+                    } else {
+                        queries[query.cacheKey] = query
+                    }
                 }
             }
         }
 
-        return uniqueTitles
+        return queries
     }
 
-    private func findUncachedTitles(_ uniqueTitles: [String: Bool]) async -> [(title: String, isTVSeries: Bool)] {
-        var uncachedTitles: [(title: String, isTVSeries: Bool)] = []
-        for (title, isTVSeries) in uniqueTitles where await cache.lookup(title) == nil {
-            uncachedTitles.append((title: title, isTVSeries: isTVSeries))
+    static func query(for programme: Programme) -> TitleQuery {
+        TitleQuery(
+            title: programme.title,
+            year: TitleMatcher.releaseYear(in: programme.description),
+            isEpisodic: programme.seasonNumber != nil || programme.episodeNumber != nil,
+            longestAiring: programme.duration
+        )
+    }
+
+    private func findUncachedTitles(_ queries: [String: TitleQuery]) async -> [TitleQuery] {
+        var uncached: [TitleQuery] = []
+        for (key, query) in queries where await cache.lookup(key) == nil {
+            uncached.append(query)
         }
 
-        return uncachedTitles
+        return uncached
     }
 
 }
@@ -74,19 +91,19 @@ extension TMDbLookupService {
 
 extension TMDbLookupService {
 
-    private func lookupUncachedTitles(_ uncachedTitles: [(title: String, isTVSeries: Bool)]) async {
+    private func lookupUncachedTitles(_ uncachedTitles: [TitleQuery]) async {
         let total = uncachedTitles.count
         print("Looking up \(total) titles on TMDb...")
         let counter = ProgressCounter(total: total, interval: 100)
 
         await withTaskGroup(of: Void.self) { group in
-            for item in uncachedTitles {
+            for query in uncachedTitles {
                 group.addTask {
                     await semaphore.wait()
                     defer { Task { await semaphore.signal() } }
 
-                    let entry = await resolveEntry(title: item.title, isTVSeries: item.isTVSeries)
-                    await cache.set(item.title, entry: entry)
+                    let entry = await resolveEntry(for: query)
+                    await cache.set(query.cacheKey, entry: entry)
                     await counter.increment()
                 }
             }
@@ -95,21 +112,39 @@ extension TMDbLookupService {
         print("Looked up \(total) titles on TMDb.")
     }
 
-    /// Searches for a title's movie/TV ID and, when found, fetches its details.
-    private func resolveEntry(title: String, isTVSeries: Bool) async -> TMDbCacheEntry {
-        let (movieID, tvSeriesID) = await searchIDs(for: title, isTVSeries: isTVSeries)
+    /// Finds the title on TMDb and fetches its details. Non-episodic titles try movies first, then TV;
+    /// episodic titles only TV. A result is used only if `TitleMatcher` accepts it, so a generic title
+    /// ends up with no match rather than a wrong one. A failed search stops the lookup for that title.
+    private func resolveEntry(for query: TitleQuery) async -> TMDbCacheEntry {
+        do {
+            if !query.isEpisodic {
+                let movies = try await metadataSource.searchMovies(query: query.searchText)
+                if let movie = TitleMatcher.bestMovie(in: movies.results, for: query) {
+                    let details = await fetchMovieDetails(movie.id, title: query.title)
+                    if TitleMatcher.runtimeFits(details.runtime, for: query) {
+                        return Self.entry(movieID: movie.id, details: details)
+                    }
+                }
+            }
 
-        var details = TMDbDetails()
-        if let movieID {
-            details = await fetchMovieDetails(movieID, title: title)
-        } else if let tvSeriesID {
-            details = await fetchTVSeriesDetails(tvSeriesID, title: title)
+            let series = try await metadataSource.searchTVSeries(query: query.searchText)
+            if let match = TitleMatcher.bestTVSeries(in: series.results, for: query) {
+                let details = await fetchTVSeriesDetails(match.id, title: query.title)
+                return Self.entry(tvSeriesID: match.id, details: details)
+            }
+        } catch {
+            print("Warning: TMDb search failed for '\(query.title)': \(error)")
         }
 
-        return TMDbCacheEntry(
+        return Self.entry(details: TMDbDetails())
+    }
+
+    private static func entry(movieID: Int? = nil, tvSeriesID: Int? = nil, details: TMDbDetails) -> TMDbCacheEntry {
+        TMDbCacheEntry(
             tmdbMovieID: movieID,
             tmdbTVSeriesID: tvSeriesID,
             cachedAt: Date(),
+            matcherVersion: TitleMatcher.version,
             genres: details.genres,
             certification: details.certification,
             voteAverage: details.voteAverage,
@@ -117,33 +152,6 @@ extension TMDbLookupService {
             keywords: details.keywords,
             watchProviders: details.watchProviders
         )
-    }
-
-    /// Searches TMDb for a movie/TV ID, preserving the original resolution
-    /// order: TV titles search TV only; everything else tries movies then TV.
-    private func searchIDs(for title: String, isTVSeries: Bool) async -> (movieID: Int?, tvSeriesID: Int?) {
-        do {
-            if isTVSeries {
-                let results = try await metadataSource.searchTVSeries(query: title)
-                if let first = results.results.first {
-                    return (nil, first.id)
-                }
-            } else {
-                let movieResults = try await metadataSource.searchMovies(query: title)
-                if let first = movieResults.results.first {
-                    return (first.id, nil)
-                }
-
-                let tvResults = try await metadataSource.searchTVSeries(query: title)
-                if let first = tvResults.results.first {
-                    return (nil, first.id)
-                }
-            }
-        } catch {
-            print("Warning: TMDb search failed for '\(title)': \(error)")
-        }
-
-        return (nil, nil)
     }
 
 }
@@ -160,6 +168,7 @@ extension TMDbLookupService {
         var voteCount: Int?
         var keywords: [String]?
         var watchProviders: [String]?
+        var runtime: Int?
     }
 
     /// Fetches movie details in a single request, appending the release dates,
@@ -177,7 +186,8 @@ extension TMDbLookupService {
                 voteAverage: response.movie.voteAverage,
                 voteCount: response.movie.voteCount,
                 keywords: response.keywords?.map(\.name).nonEmptyOrNil,
-                watchProviders: Self.gbWatchProviders(from: response.watchProviders)
+                watchProviders: Self.gbWatchProviders(from: response.watchProviders),
+                runtime: response.movie.runtime
             )
         } catch {
             print("Warning: TMDb movie details failed for '\(title)': \(error)")
@@ -275,12 +285,14 @@ extension TMDbLookupService {
         var enrichedProgrammes: [Programme] = []
         for programme in programmes {
             var enrichedProgramme = programme
-            if let cached = await cache.lookup(programme.title) {
+            if let cached = await cache.lookup(Self.query(for: programme).cacheKey) {
                 enrichedProgramme.tmdbMovieID = cached.tmdbMovieID
                 enrichedProgramme.tmdbTVSeriesID = cached.tmdbTVSeriesID
                 enrichedProgramme.genres = cached.genres
                 enrichedProgramme.certification = cached.certification
-                enrichedProgramme.voteAverage = cached.voteAverage
+                // A rating from a handful of votes (often a single 10/10) is noise.
+                let hasEnoughVotes = (cached.voteCount ?? 0) >= TitleMatcher.minimumVotesForRating
+                enrichedProgramme.voteAverage = hasEnoughVotes ? cached.voteAverage : nil
                 enrichedProgramme.voteCount = cached.voteCount
                 enrichedProgramme.keywords = cached.keywords
                 enrichedProgramme.watchProviders = cached.watchProviders

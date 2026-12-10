@@ -10,6 +10,8 @@ import Foundation
 import TMDb
 
 /// Returns canned search results and details keyed by title/ID, and records every call.
+/// `movieIDsByTitle` / `tvSeriesIDsByTitle` answer with one well-known result named exactly as the query;
+/// `movieResultsByTitle` / `tvSeriesResultsByTitle` give the full result list instead.
 /// A details request for an ID with no canned response throws.
 final class TMDbMetadataSourceStub: TMDbMetadataSource, @unchecked Sendable {
 
@@ -27,6 +29,8 @@ final class TMDbMetadataSourceStub: TMDbMetadataSource, @unchecked Sendable {
     private let failingSearchTitles: Set<String>
     private let movieDetailsByID: [Int: MovieDetailsResponse]
     private let tvSeriesDetailsByID: [Int: TVSeriesDetailsResponse]
+    private let movieResultsByTitle: [String: [MovieListItem]]
+    private let tvSeriesResultsByTitle: [String: [TVSeriesListItem]]
 
     private let lock = NSLock()
     private var recordedCalls: [Call] = []
@@ -36,13 +40,17 @@ final class TMDbMetadataSourceStub: TMDbMetadataSource, @unchecked Sendable {
         tvSeriesIDsByTitle: [String: Int] = [:],
         failingSearchTitles: Set<String> = [],
         movieDetailsByID: [Int: MovieDetailsResponse] = [:],
-        tvSeriesDetailsByID: [Int: TVSeriesDetailsResponse] = [:]
+        tvSeriesDetailsByID: [Int: TVSeriesDetailsResponse] = [:],
+        movieResultsByTitle: [String: [MovieListItem]] = [:],
+        tvSeriesResultsByTitle: [String: [TVSeriesListItem]] = [:]
     ) {
         self.movieIDsByTitle = movieIDsByTitle
         self.tvSeriesIDsByTitle = tvSeriesIDsByTitle
         self.failingSearchTitles = failingSearchTitles
         self.movieDetailsByID = movieDetailsByID
         self.tvSeriesDetailsByID = tvSeriesDetailsByID
+        self.movieResultsByTitle = movieResultsByTitle
+        self.tvSeriesResultsByTitle = tvSeriesResultsByTitle
     }
 
     var calls: [Call] {
@@ -55,7 +63,10 @@ final class TMDbMetadataSourceStub: TMDbMetadataSource, @unchecked Sendable {
             throw StubError()
         }
 
-        return TMDbFixtures.movieList(ids: movieIDsByTitle[query].map { [$0] } ?? [])
+        let results = movieResultsByTitle[query]
+            ?? movieIDsByTitle[query].map { [TMDbFixtures.movie(id: $0, title: query, voteCount: 1000)] }
+            ?? []
+        return MoviePageableList(results: results)
     }
 
     func searchTVSeries(query: String) async throws -> TVSeriesPageableList {
@@ -64,7 +75,10 @@ final class TMDbMetadataSourceStub: TMDbMetadataSource, @unchecked Sendable {
             throw StubError()
         }
 
-        return TMDbFixtures.tvSeriesList(ids: tvSeriesIDsByTitle[query].map { [$0] } ?? [])
+        let results = tvSeriesResultsByTitle[query]
+            ?? tvSeriesIDsByTitle[query].map { [TMDbFixtures.tvSeries(id: $0, name: query, voteCount: 1000)] }
+            ?? []
+        return TVSeriesPageableList(results: results)
     }
 
     func movieDetails(forMovie id: Int, appending: MovieAppendOption) async throws -> MovieDetailsResponse {
