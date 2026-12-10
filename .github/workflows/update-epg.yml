@@ -1,13 +1,15 @@
 name: Update EPG
 
-# GitHub runs scheduled workflows late and drops slots under load: '0 */12 * * *'
-# fired 5-10 hours late and about once a day in December 2026. So the schedule
-# fires hourly at an odd minute and the `check` job skips the run unless the
-# published guide is at least MIN_AGE_HOURS old. A dropped slot then costs an
-# hour, not half a day. workflow_dispatch always runs.
+# The guide is published about every 12 hours: it holds 7 days of listings, so
+# more often gains nothing. GitHub runs scheduled workflows late and drops slots
+# under load ('0 */12 * * *' fired 5-10 hours late and about once a day in
+# December 2026), so the schedule is an hourly *check* at an odd minute: the
+# `check` job skips the run unless the published guide is at least
+# MIN_AGE_HOURS old. A dropped slot then costs an hour, not half a day.
+# workflow_dispatch always runs.
 on:
   schedule:
-    - cron: '23 * * * *'
+    - cron: '37 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,7 +28,8 @@ jobs:
       due: ${{ steps.age.outputs.due }}
     env:
       MANIFEST_URL: https://epg.adam-young.co.uk/manifest.json
-      MIN_AGE_HOURS: 4
+      # 11, not 12: a check that fires a little late still publishes near 12h.
+      MIN_AGE_HOURS: 11
     steps:
       # Reads generatedAt from the live manifest, which only the deploy writes.
       # Fails open: if the manifest can't be read or parsed, the update runs.
