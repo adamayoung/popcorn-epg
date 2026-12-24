@@ -12,7 +12,7 @@ import TMDb
 struct TitleQuery: Equatable {
 
     let title: String
-    /// Release year from the description, e.g. "(1958)" or "film starring …, 2023."
+    /// Release year from the description, e.g. "(1958)", "[2014]" or "film starring …, 2023."
     let year: Int?
     /// Any airing has a season or episode number.
     var isEpisodic: Bool
@@ -39,7 +39,7 @@ struct TitleQuery: Equatable {
 enum TitleMatcher {
 
     /// Bumped whenever the matching rules change, so cached matches made under old rules are looked up again.
-    static let version = 2
+    static let version = 3
 
     /// A movie matched without a year needs at least this many votes.
     static let minimumMovieVotesWithoutYear = 50
@@ -60,8 +60,11 @@ enum TitleMatcher {
     // MARK: - Description parsing
 
     // swiftlint:disable force_try
-    /// Sky films: "(1958)" anywhere in the description, often followed by "(103 mins)".
-    private static let bracketedYearPattern = try! NSRegularExpression(pattern: #"\(((?:19|20)\d{2})\)"#)
+    /// Sky films: "(1958)" anywhere in the description, often followed by "(103 mins)". BBC channels use
+    /// square brackets: "… attempts to find an explorer. [2014]".
+    private static let bracketedYearPattern = try! NSRegularExpression(
+        pattern: #"\(((?:19|20)\d{2})\)|\[((?:19|20)\d{2})\]"#
+    )
 
     /// BBC films: "Comedy film starring Margot Robbie and Ryan Gosling, 2023."
     private static let filmYearPattern = try! NSRegularExpression(
@@ -77,9 +80,13 @@ enum TitleMatcher {
 
         for pattern in [bracketedYearPattern, filmYearPattern] {
             let range = NSRange(description.startIndex..., in: description)
-            if let match = pattern.firstMatch(in: description, range: range),
-               let yearRange = Range(match.range(at: 1), in: description) {
-                return Int(description[yearRange])
+            guard let match = pattern.firstMatch(in: description, range: range) else {
+                continue
+            }
+            for group in 1 ..< match.numberOfRanges {
+                if let yearRange = Range(match.range(at: group), in: description) {
+                    return Int(description[yearRange])
+                }
             }
         }
 
@@ -88,9 +95,10 @@ enum TitleMatcher {
 
     // MARK: - Title normalisation
 
-    /// The title without Sky's "New: " prefix or a trailing "..." / ":".
+    /// The title without Sky's "New: " prefix or a trailing "..." / ":". A bilingual BBC Alba title
+    /// ("Dioghaltas cho Olc!/Wallace & Gromit") is searched by its English half, after the "/".
     static func searchText(for title: String) -> String {
-        var text = title.trimmingCharacters(in: .whitespaces)
+        var text = englishHalf(of: title).trimmingCharacters(in: .whitespaces)
         if text.lowercased().hasPrefix("new:") {
             text = String(text.dropFirst(4))
         }
@@ -99,6 +107,38 @@ enum TitleMatcher {
         }
 
         return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The part after the only "/" when both halves have two or more words, so "AC/DC" stays whole.
+    private static func englishHalf(of title: String) -> String {
+        let halves = title.split(separator: "/", omittingEmptySubsequences: false)
+        guard halves.count == 2, let first = halves.first, let last = halves.last,
+              wordCount(String(first)) >= 2, wordCount(String(last)) >= 2
+        else {
+            return title
+        }
+
+        return String(last)
+    }
+
+    /// "Doctor Who" for "Doctor Who: Joy to the World": the series a special or episode belongs to.
+    /// Only a prefix of two or more words, so "PL: Fulham v Brentford" gives nothing.
+    static func seriesName(in searchText: String) -> String? {
+        guard let colon = searchText.range(of: ": ") else {
+            return nil
+        }
+        let prefix = String(searchText[..<colon.lowerBound]).trimmingCharacters(in: .whitespaces)
+        return wordCount(prefix) >= 2 ? prefix : nil
+    }
+
+    /// "The Wrong Trousers" for "Wallace & Gromit: The Wrong Trousers": TMDb files many films under the
+    /// part after the franchise name. Only a subtitle of two or more words.
+    static func subtitle(in searchText: String) -> String? {
+        guard let colon = searchText.range(of: ": ") else {
+            return nil
+        }
+        let rest = String(searchText[colon.upperBound...]).trimmingCharacters(in: .whitespaces)
+        return wordCount(rest) >= 2 ? rest : nil
     }
 
     /// Lowercased words with accents, punctuation and a leading "the" removed, and "&" read as "and".
@@ -123,20 +163,26 @@ enum TitleMatcher {
 
     // MARK: - Matching
 
-    /// The first movie result that is this programme, or `nil`.
-    static func bestMovie(in results: [MovieListItem], for query: TitleQuery) -> MovieListItem? {
+    /// The first movie result that is this programme, or `nil`. `alternativeTitle` (the subtitle of a
+    /// "Franchise: Film" title) is accepted as well as the full title.
+    static func bestMovie(
+        in results: [MovieListItem],
+        for query: TitleQuery,
+        alternativeTitle: String? = nil
+    ) -> MovieListItem? {
         let wanted = normalized(query.searchText)
         guard !wanted.isEmpty, !query.isEpisodic else {
             return nil
         }
 
+        let names = [wanted] + (alternativeTitle.map(normalized).map { [$0] } ?? [])
         if let year = query.year {
             return results.first { movie in
                 guard let released = movie.releaseDate.map(Self.year(of:)), abs(released - year) <= yearTolerance
                 else {
                     return false
                 }
-                return titlesAgree(wanted, [movie.title, movie.originalTitle])
+                return names.contains { titlesAgree($0, [movie.title, movie.originalTitle]) }
             }
         }
 
@@ -148,13 +194,18 @@ enum TitleMatcher {
 
         return results.first { movie in
             (movie.voteCount ?? 0) >= minimumMovieVotesWithoutYear
-                && [movie.title, movie.originalTitle].contains { normalized($0) == wanted }
+                && [movie.title, movie.originalTitle].contains { names.contains(normalized($0)) }
         }
     }
 
     /// The first TV result with exactly this name, or `nil`.
     static func bestTVSeries(in results: [TVSeriesListItem], for query: TitleQuery) -> TVSeriesListItem? {
-        let wanted = normalized(query.searchText)
+        bestTVSeries(in: results, named: query.searchText)
+    }
+
+    /// The first TV result named exactly `name`, or `nil`.
+    static func bestTVSeries(in results: [TVSeriesListItem], named name: String) -> TVSeriesListItem? {
+        let wanted = normalized(name)
         guard !wanted.isEmpty else {
             return nil
         }
