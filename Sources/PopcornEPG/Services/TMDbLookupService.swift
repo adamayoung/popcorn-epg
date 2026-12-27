@@ -117,26 +117,50 @@ extension TMDbLookupService {
     /// ends up with no match rather than a wrong one. A failed search stops the lookup for that title.
     private func resolveEntry(for query: TitleQuery) async -> TMDbCacheEntry {
         do {
-            if !query.isEpisodic {
-                let movies = try await metadataSource.searchMovies(query: query.searchText)
-                if let movie = TitleMatcher.bestMovie(in: movies.results, for: query) {
-                    let details = await fetchMovieDetails(movie.id, title: query.title)
-                    if TitleMatcher.runtimeFits(details.runtime, for: query) {
-                        return Self.entry(movieID: movie.id, details: details)
-                    }
+            if !query.isEpisodic, let movie = try await findMovie(for: query) {
+                let details = await fetchMovieDetails(movie.id, title: query.title)
+                if TitleMatcher.runtimeFits(details.runtime, for: query) {
+                    return Self.entry(movieID: movie.id, details: details)
                 }
             }
 
-            let series = try await metadataSource.searchTVSeries(query: query.searchText)
-            if let match = TitleMatcher.bestTVSeries(in: series.results, for: query) {
-                let details = await fetchTVSeriesDetails(match.id, title: query.title)
-                return Self.entry(tvSeriesID: match.id, details: details)
+            if let series = try await findTVSeries(for: query) {
+                let details = await fetchTVSeriesDetails(series.id, title: query.title)
+                return Self.entry(tvSeriesID: series.id, details: details)
             }
         } catch {
             print("Warning: TMDb search failed for '\(query.title)': \(error)")
         }
 
         return Self.entry(details: TMDbDetails())
+    }
+
+    /// Searches the full title, then, for "Wallace & Gromit: The Wrong Trousers", the subtitle alone.
+    private func findMovie(for query: TitleQuery) async throws -> MovieListItem? {
+        let movies = try await metadataSource.searchMovies(query: query.searchText)
+        if let movie = TitleMatcher.bestMovie(in: movies.results, for: query) {
+            return movie
+        }
+
+        guard let subtitle = TitleMatcher.subtitle(in: query.searchText) else {
+            return nil
+        }
+        let subtitleMovies = try await metadataSource.searchMovies(query: subtitle)
+        return TitleMatcher.bestMovie(in: subtitleMovies.results, for: query, alternativeTitle: subtitle)
+    }
+
+    /// Searches the full title, then, for a special such as "Doctor Who: Joy to the World", the series name.
+    private func findTVSeries(for query: TitleQuery) async throws -> TVSeriesListItem? {
+        let series = try await metadataSource.searchTVSeries(query: query.searchText)
+        if let match = TitleMatcher.bestTVSeries(in: series.results, for: query) {
+            return match
+        }
+
+        guard let seriesName = TitleMatcher.seriesName(in: query.searchText) else {
+            return nil
+        }
+        let seriesResults = try await metadataSource.searchTVSeries(query: seriesName)
+        return TitleMatcher.bestTVSeries(in: seriesResults.results, named: seriesName)
     }
 
     private static func entry(movieID: Int? = nil, tvSeriesID: Int? = nil, details: TMDbDetails) -> TMDbCacheEntry {

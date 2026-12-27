@@ -35,6 +35,7 @@ struct TitleMatcherTests {
         ("Western. A Confederate veteran struggles with his son's muteness. (1958)", 1958),
         ("(2019) M. Night Shyamalan directs an all-star cast in this superhero sequel.", 2019),
         ("Vin Diesel is back behind the wheel with FBI man Paul Walker. (2009)(103 mins)", 2009),
+        ("A young Peruvian bear is befriended by the Brown family. [2014]", 2014),
         ("Fantasy comedy film starring Margot Robbie and Ryan Gosling, 2023. Barbie and Ken", 2023)
     ])
     func releaseYearIsReadFromSkyAndBBCDescriptions(description: String, year: Int) {
@@ -65,6 +66,21 @@ struct TitleMatcherTests {
         #expect(TitleMatcher.searchText(for: "New: Bettany Hughes' Lost Worlds") == "Bettany Hughes' Lost Worlds")
         #expect(TitleMatcher.searchText(for: "Kimbie Home: Essential Offers &...") == "Kimbie Home: Essential Offers &")
         #expect(TitleMatcher.searchText(for: "Morning Show Mysteries:") == "Morning Show Mysteries")
+    }
+
+    @Test
+    func searchTextUsesTheEnglishHalfOfABilingualTitle() {
+        #expect(TitleMatcher.searchText(for: "Dioghaltas cho Olc!/Wallace & Gromit") == "Wallace & Gromit")
+        #expect(TitleMatcher.searchText(for: "AC/DC: Live at River Plate") == "AC/DC: Live at River Plate")
+    }
+
+    @Test
+    func seriesNameAndSubtitleSplitAtTheFirstColon() {
+        #expect(TitleMatcher.seriesName(in: "Doctor Who: Joy to the World") == "Doctor Who")
+        #expect(TitleMatcher.subtitle(in: "Wallace & Gromit: The Wrong Trousers") == "The Wrong Trousers")
+        #expect(TitleMatcher.seriesName(in: "PL: Fulham v Brentford") == nil)
+        #expect(TitleMatcher.subtitle(in: "Gladiator: Redux") == nil)
+        #expect(TitleMatcher.seriesName(in: "Doctor Who") == nil)
     }
 
     // MARK: - Movies

@@ -132,9 +132,13 @@ Source tree (`Sources/PopcornEPG/`):
     A failed details request leaves all detail fields empty for that title. `voteAverage` is not published
     below `TitleMatcher.minimumVotesForRating` votes.
   - `TitleMatcher.swift` — decides whether a search result is the programme. Same normalised title
-    always; movies never for episodic titles; with a year (`"(1958)"` or BBC's `"film starring …, 2023."`)
-    the release year must be within 1; without one, the title needs 2+ words, 50+ votes and a runtime that
-    fits the longest airing. Bump `TitleMatcher.version` when the rules change: cache entries from another
+    always; movies never for episodic titles; with a year (`"(1958)"`, BBC's `"[2014]"` or
+    `"film starring …, 2023."`) the release year must be within 1; without one, the title needs 2+ words, 50+ votes and a runtime that
+    fits the longest airing. Fallbacks when the full title finds nothing: a movie search for the subtitle
+    of `"Franchise: Film"` (`"Wallace & Gromit: The Wrong Trousers"` → `"The Wrong Trousers"`), a TV search
+    for the series of `"Series: Special"` (`"Doctor Who: Joy to the World"` → `"Doctor Who"`), each part
+    needing 2+ words. A bilingual BBC Alba title (`"Gaelic/English"`) is searched by its English half.
+    Bump `TitleMatcher.version` when the rules change: cache entries from another
     version are stale, so every title is looked up again on the next run.
   - `TMDbCache.swift` — actor-backed JSON cache (disposable; safe to delete/regenerate). `save()` drops
     expired entries (30-day TTL for found titles, 7-day for not-found) and entries from another
